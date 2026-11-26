@@ -1,12 +1,12 @@
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.exceptions import Conflict, Unauthorized
+from app.core.exceptions import AppError, Conflict, RateLimited, Unauthorized
 from app.core.security import (
     DUMMY_HASH,
     create_access_token,
@@ -17,7 +17,14 @@ from app.core.security import (
     utcnow,
     verify_password,
 )
-from app.models import AuditLog, OAuthAccount, PasswordResetToken, RefreshToken, User
+from app.models import (
+    AuditLog,
+    EmailVerificationToken,
+    OAuthAccount,
+    PasswordResetToken,
+    RefreshToken,
+    User,
+)
 from app.schemas.auth import UserOut
 
 log = logging.getLogger("nexis.auth")
@@ -125,27 +132,118 @@ def revoke_all_sessions(db: Session, user_id: str, except_hash: str | None = Non
     db.commit()
 
 
-def create_reset_token(db: Session, email: str) -> str | None:
-    user = db.scalar(select(User).where(User.email == email))
-    if not user or not user.is_active:
-        return None
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=utcnow().tzinfo)
+
+
+def _consume(db: Session, model, row_id: str) -> bool:
+    """Atomically mark a one-time token as used. False if somebody else consumed it first (race / double click)."""
+    res = db.execute(update(model).where(model.id == row_id, model.used_at.is_(None)).values(used_at=utcnow()),
+                     execution_options={"synchronize_session": False})
+    return res.rowcount == 1
+
+
+# ---------------- email verification ----------------
+def verification_cooldown_remaining(db: Session, user: User) -> int:
+    """Seconds the user must still wait before another verification email may be requested (0 = may send now)."""
+    last = db.scalar(select(func.max(EmailVerificationToken.created_at)).where(EmailVerificationToken.user_id == user.id))
+    if last is None:
+        return 0
+    wait = get_settings().email_resend_cooldown_seconds - (utcnow() - _aware(last)).total_seconds()
+    return max(0, int(wait) + (1 if wait > 0 else 0))
+
+
+def issue_verification_token(db: Session, user: User, *, enforce_cooldown: bool = False) -> str:
+    """Create a fresh one-time verification token (raw value returned for the email; only its hash is stored).
+    Older unused tokens are deleted, so only the newest link works."""
+    if enforce_cooldown:
+        remaining = verification_cooldown_remaining(db, user)
+        if remaining:
+            raise RateLimited(f"A verification email was just sent. Please wait {remaining} seconds before requesting another.",
+                              code="resend_cooldown", details={"retry_after_seconds": remaining})
     raw = generate_token(32)
-    db.add(PasswordResetToken(user_id=user.id, token_hash=hash_token(raw),
-                              expires_at=utcnow() + timedelta(minutes=30)))
-    audit(db, user.id, "user.password_reset_requested", "user", user.id)
+    db.execute(delete(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id,
+                                                    EmailVerificationToken.used_at.is_(None)))
+    db.add(EmailVerificationToken(user_id=user.id, email=user.email, token_hash=hash_token(raw),
+                                  expires_at=utcnow() + timedelta(hours=get_settings().email_verify_token_hours)))
+    audit(db, user.id, "user.verification_requested", "user", user.id)
     db.commit()
     return raw
 
 
-def reset_password(db: Session, raw: str, new_password: str) -> None:
-    row = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == hash_token(raw)))
-    exp = row.expires_at if row and row.expires_at.tzinfo else (
-        row.expires_at.replace(tzinfo=utcnow().tzinfo) if row else None)
-    if not row or row.used_at is not None or exp <= utcnow():
-        raise Unauthorized("Reset link is invalid or has expired", code="invalid_reset_token")
+def verify_email(db: Session, raw: str) -> tuple[User, bool]:
+    """Consume a verification token. Returns (user, already_verified). Raises AppError(invalid_verification_token)."""
+    invalid = AppError("This verification link is invalid or has expired. Request a new one from Settings > Security.",
+                       code="invalid_verification_token")
+    row = db.scalar(select(EmailVerificationToken).where(EmailVerificationToken.token_hash == hash_token(raw)))
+    if row is None:
+        raise invalid
     user = db.get(User, row.user_id)
+    if user is None or not user.is_active:
+        raise invalid
+    if row.used_at is not None:
+        # Same link opened twice (double click, mail scanner, StrictMode): harmless if the account is verified.
+        if user.email_verified and user.email == row.email:
+            return user, True
+        raise invalid
+    if _aware(row.expires_at) <= utcnow() or row.email != user.email:
+        raise invalid
+    if not _consume(db, EmailVerificationToken, row.id):
+        db.rollback()
+        db.refresh(user)
+        if user.email_verified:
+            return user, True
+        raise invalid
+    user.email_verified = True
+    audit(db, user.id, "user.email_verified", "user", user.id)
+    db.commit()
+    return user, False
+
+
+# ---------------- password reset ----------------
+RESET_REQUESTS_PER_HOUR = 5
+
+
+def create_reset_token(db: Session, email: str) -> tuple[User, str] | None:
+    """Returns (user, raw_token) for an existing active account, else None. Callers must respond identically either way.
+    Older unused links are invalidated, and a per-account hourly cap stops mailbox flooding."""
+    user = db.scalar(select(User).where(User.email == email))
+    if not user or not user.is_active:
+        return None
+    now = utcnow()
+    recent = db.scalar(select(func.count()).select_from(PasswordResetToken).where(
+        PasswordResetToken.user_id == user.id, PasswordResetToken.created_at > now - timedelta(hours=1)))
+    if (recent or 0) >= RESET_REQUESTS_PER_HOUR:
+        log.warning("Password reset throttled for user %s", user.id)
+        return None
+    db.execute(update(PasswordResetToken).where(PasswordResetToken.user_id == user.id,
+                                                PasswordResetToken.used_at.is_(None)).values(used_at=now),
+               execution_options={"synchronize_session": False})
+    raw = generate_token(32)
+    db.add(PasswordResetToken(user_id=user.id, token_hash=hash_token(raw),
+                              expires_at=now + timedelta(minutes=get_settings().password_reset_token_minutes)))
+    audit(db, user.id, "user.password_reset_requested", "user", user.id)
+    db.commit()
+    return user, raw
+
+
+def reset_password(db: Session, raw: str, new_password: str) -> None:
+    invalid = Unauthorized("Reset link is invalid or has expired", code="invalid_reset_token")
+    row = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == hash_token(raw)))
+    if row is None or row.used_at is not None or _aware(row.expires_at) <= utcnow():
+        raise invalid
+    user = db.get(User, row.user_id)
+    if user is None or not user.is_active:
+        raise invalid
+    if not _consume(db, PasswordResetToken, row.id):
+        db.rollback()
+        raise invalid
     user.password_hash = hash_password(new_password)
-    row.used_at = utcnow()
+    user.email_verified = True  # the link was delivered to the account's mailbox, so it proves control of it
+    # every other outstanding reset link for this account dies with this one
+    db.execute(update(PasswordResetToken).where(PasswordResetToken.user_id == user.id,
+                                                PasswordResetToken.used_at.is_(None)).values(used_at=utcnow()),
+               execution_options={"synchronize_session": False})
     audit(db, user.id, "user.password_reset", "user", user.id)
     db.commit()
     revoke_all_sessions(db, user.id)

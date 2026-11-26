@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Navigate } from 'react-router-dom'
 import { AppShell } from '../components/layout/AppShell'
 import { FullScreenLoader, ProtectedRoute, PublicOnlyRoute } from './ProtectedRoute'
-import { AuthCallbackPage, ForgotPasswordPage, LoginPage, ResetPasswordPage, SignupPage } from '../pages/AuthPages'
+import { AuthCallbackPage, ForgotPasswordPage, LoginPage, ResetPasswordPage, SignupPage, VerifyEmailPage } from '../pages/AuthPages'
 import { AgentDetailPage, AgentsPage } from '../pages/AgentsPages'
 import { ExecutionDetailPage, ExecutionsPage } from '../pages/ExecutionsPages'
 import { WorkflowDetailPage, WorkflowsPage } from '../pages/WorkflowsPages'
@@ -27,6 +27,7 @@ export const routes = [
     { path: '/forgot-password', element: <ForgotPasswordPage /> }, { path: '/reset-password', element: <ResetPasswordPage /> },
   ] },
   { path: '/auth/callback', element: <AuthCallbackPage /> },
+  { path: '/verify-email', element: <VerifyEmailPage /> },  // open to signed-in and signed-out users (link comes from an email)
   { element: <ProtectedRoute />, children: [{ path: '/app', element: <AppShell />, children: [
     { index: true, element: <Navigate to="dashboard" replace /> },
     { path: 'dashboard', element: lazyEl(<DashboardPage />) },

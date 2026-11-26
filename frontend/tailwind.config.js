@@ -7,7 +7,7 @@ export default {
     extend: {
       colors: {
         bg: v('bg'), surface: v('surface'), 'surface-2': v('surface-2'), border: v('border'),
-        text: v('text'), muted: v('muted'), faint: v('faint'), accent: v('accent'), 'accent-fg': v('accent-fg'),
+        text: v('text'), muted: v('muted'), faint: v('faint'), field: v('field'), 'field-border': v('field-border'), accent: v('accent'), 'accent-fg': v('accent-fg'),
         danger: v('danger'), success: v('success'), warning: v('warning'), info: v('info'),
       },
       fontFamily: {

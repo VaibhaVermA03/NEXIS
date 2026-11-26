@@ -19,14 +19,19 @@
    DESIGN TOKENS — single source of truth. Values are "R G B" triplets so Tailwind can add alpha.
 
    LIGHT  #fcfdfd  #edeff3  #c6d1d7  #9fa0b5  #2f7eda  #555663
-   DARK   #e0e0e1  #a6a5a2  #d26e41  #655b55  #322628  #0a181e
+   DARK   #f0f2f0  #54c750  #060c06  #5b5b5b  #3e3f3e  #1e1e1e
+          text     accent   page     secondary support  surface
 
    Roles
      bg         page background                 surface    cards / sidebar / header
      surface-2  insets, hovers, code blocks     border     lines
      text       main text                       muted      secondary text
      accent     primary actions / links         accent-fg  text on accent
-   `muted` (light) and the status colours are the only values NOT taken from your palette:
+     field      input / select background       field-border  input / select border
+   DARK: the six colours above are used as-is. Extra shades (derived, never replacing them): surface-2 (hover /
+   inset), muted + faint (readable secondary text; #5b5b5b itself is only ~2.5:1 on #1e1e1e so it is used for input
+   borders, not text), and the status colours. To re-theme the dark mode edit ONLY the `.dark` block below.
+   `muted` (light) and the status colours are the only LIGHT values NOT taken from your palette:
    #9fa0b5 on #fcfdfd is only ~2.6:1 contrast (too faint for readable text), so muted text uses a
    slightly deeper tint of it (#6f7084, ~4.8:1) and #9fa0b5 is used for icons/placeholders.
    ============================================================================================ */
@@ -38,6 +43,8 @@
   --text: 85 86 99;           /* #555663 */
   --muted: 111 112 132;       /* #6f7084  (deeper tint of #9fa0b5 for readable secondary text) */
   --faint: 159 160 181;       /* #9fa0b5 */
+  --field: 252 253 253;       /* = surface */
+  --field-border: 198 209 215; /* = border */
   --accent: 47 126 218;       /* #2f7eda */
   --accent-fg: 252 253 253;   /* #fcfdfd */
   --danger: 205 62 62;
@@ -50,23 +57,25 @@
   --logo-filter: none;
 }
 .dark {
-  --bg: 10 24 30;             /* #0a181e */
-  --surface: 50 38 40;        /* #322628 */
-  --surface-2: 10 24 30;      /* #0a181e */
-  --border: 101 91 85;        /* #655b55 */
-  --text: 224 224 225;        /* #e0e0e1 */
-  --muted: 166 165 162;       /* #a6a5a2 */
-  --faint: 134 126 120;
-  --accent: 210 110 65;       /* #d26e41 */
-  --accent-fg: 10 24 30;      /* #0a181e */
-  --danger: 240 108 104;
-  --success: 98 196 144;
-  --warning: 226 182 74;
-  --info: 210 110 65;
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 22px -10px rgb(0 0 0 / 0.55);
-  --shadow-pop: 0 20px 48px -12px rgb(0 0 0 / 0.7), 0 3px 10px rgb(0 0 0 / 0.4);
-  /* Your logo is black: invert it to near-white (#e0e0e0 ≈ the dark theme's text colour). */
-  --logo-filter: invert(1) brightness(0.88);
+  --bg: 6 12 6;               /* #060c06  page background */
+  --surface: 30 30 30;        /* #1e1e1e  cards, sidebar, header, popovers */
+  --surface-2: 39 41 39;      /* #272927  hover, insets, code blocks, skeletons (derived: one step above surface) */
+  --border: 62 63 62;         /* #3e3f3e  separators and card outlines (supporting colour) */
+  --text: 240 242 240;        /* #f0f2f0  main text */
+  --muted: 163 167 163;       /* #a3a7a3  secondary text (derived; 6.8:1 on surface) */
+  --faint: 133 137 133;       /* #858985  placeholders, tertiary text (derived; 4.7:1 on surface) */
+  --field: 6 12 6;            /* #060c06  inputs sit one level below the card they are on */
+  --field-border: 91 91 91;   /* #5b5b5b  input / select outline (secondary colour) */
+  --accent: 84 199 80;        /* #54c750  primary buttons, links, icons, focus */
+  --accent-fg: 6 12 6;        /* #060c06  text on accent (9.1:1) */
+  --danger: 240 112 108;      /* #f0706c */
+  --success: 110 214 150;     /* #6ed696  slightly minty so status never reads as "the button colour" */
+  --warning: 232 190 84;      /* #e8be54 */
+  --info: 110 168 232;        /* #6ea8e8 */
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.45);
+  --shadow-pop: 0 16px 40px -12px rgb(0 0 0 / 0.75), 0 2px 6px rgb(0 0 0 / 0.4);
+  /* Your logo is black: invert it to near-white (#f0f2f0 = the dark theme's text colour). */
+  --logo-filter: invert(1) brightness(0.94);
 }
 
 html { color-scheme: light; -webkit-text-size-adjust: 100%; }
@@ -87,6 +96,18 @@ button, a, [role='tab'], [role='menuitem'] { -webkit-tap-highlight-color: transp
 
 /* Logo: black artwork is inverted automatically in dark mode */
 .logo-img { filter: var(--logo-filter); }
+
+/* Dark theme only: calmer chrome (no glow, no gradient text, a hover state for scrollbars) */
+.dark ::-webkit-scrollbar-thumb:hover { background-color: rgb(var(--field-border)); }
+.dark .text-gradient { background-image: none; -webkit-background-clip: border-box; background-clip: border-box; color: rgb(var(--accent)); }
+.dark .auth-hero {
+  background:
+    radial-gradient(60% 50% at 15% 8%, rgb(var(--accent) / 0.07), transparent 70%),
+    rgb(var(--bg));
+}
+.dark .auth-grid { opacity: 0.5; }
+.dark .auth-orb { background: rgb(var(--accent) / 0.06); }
+.dark .auth-mobile-glow { background: radial-gradient(70% 40% at 50% 0%, rgb(var(--accent) / 0.07), transparent 70%); }
 
 /* Slim scrollbars */
 * { scrollbar-width: thin; scrollbar-color: rgb(var(--border)) transparent; }

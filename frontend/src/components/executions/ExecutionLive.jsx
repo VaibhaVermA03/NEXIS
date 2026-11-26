@@ -11,6 +11,7 @@ import { Button } from '../ui/Button'
 import { useToast } from '../ui/Toast'
 import { ExecutionTimeline } from './ExecutionTimeline'
 import { ToolCallCard } from './ToolCallCard'
+import { Markdown } from '../ui/Markdown'
 
 export function ExecutionLive({ executionId, showLink = true }) {
   const qc = useQueryClient()
@@ -83,8 +84,8 @@ export function ExecutionLive({ executionId, showLink = true }) {
           <h3 className="text-sm font-semibold">Final response</h3>
           {finalText && done && <CopyButton value={finalText} label="Copy output" />}
         </div>
-        <div className="min-h-[3.5rem] whitespace-pre-wrap break-words px-4 py-3 text-sm leading-relaxed" aria-live="polite">
-          {finalText || <span className="text-muted">{done ? 'No output was produced.' : 'The response will appear here as it is produced…'}</span>}
+        <div className="min-h-[3.5rem] break-words px-4 py-3 text-sm leading-relaxed" aria-live="polite">
+          {finalText ? <Markdown>{finalText}</Markdown> : <span className="text-muted">{done ? 'No output was produced.' : 'The response will appear here as it is produced…'}</span>}
         </div>
       </section>
 

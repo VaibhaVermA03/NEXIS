@@ -9,6 +9,8 @@ export const authApi = {
   logout: () => api.post('/auth/logout', undefined),
   forgot: (email) => api.post('/auth/forgot-password', { email }),
   reset: (body) => api.post('/auth/reset-password', body),
+  verifyEmail: (token) => api.post('/auth/verify-email', { token }),
+  resendVerification: () => api.post('/auth/resend-verification'),
   changePassword: (body) => api.post('/auth/change-password', body),
 }
 export const usersApi = {

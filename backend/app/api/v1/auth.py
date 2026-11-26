@@ -1,16 +1,16 @@
 import logging
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import ACCESS_COOKIE, CSRF_COOKIE, REFRESH_COOKIE, current_user
 from app.core.config import get_settings
-from app.core.exceptions import AppError, Forbidden, Unauthorized
+from app.core.exceptions import AppError, Forbidden, ServiceUnavailable, Unauthorized
 from app.core.security import generate_token, hash_token
 from app.db.session import get_db
-from app.middleware.ratelimit import limit_auth
+from app.middleware.ratelimit import limit_auth, limit_email
 from app.models import User
 from app.schemas.auth import (
     AuthConfigOut,
@@ -22,8 +22,10 @@ from app.schemas.auth import (
     SessionOut,
     SignupRequest,
     UserOut,
+    VerifyEmailRequest,
 )
 from app.services import auth_service as svc
+from app.services import email_service as email
 from app.services import google_oauth_service as google
 
 log = logging.getLogger("nexis.auth")
@@ -62,12 +64,19 @@ def _session_response(db: Session, user: User, response: Response, access: str, 
 def auth_config():
     s = get_settings()
     return AuthConfigOut(google_enabled=s.google_configured, openai_enabled=s.openai_configured,
-                         email_delivery_enabled=False, environment=s.app_env)
+                         email_delivery_enabled=s.email_configured, environment=s.app_env)
 
 
 @router.post("/signup", response_model=SessionOut, status_code=201, dependencies=[Depends(limit_auth)])
-def signup(body: SignupRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+def signup(body: SignupRequest, request: Request, response: Response, background: BackgroundTasks,
+           db: Session = Depends(get_db)):
     user = svc.register(db, body.full_name, body.email, body.password)
+    if get_settings().email_configured:
+        try:  # a mail problem must never block account creation; the user can resend from Settings > Security
+            token = svc.issue_verification_token(db, user)
+            background.add_task(email.send_verification_email, user.email, user.full_name, token)
+        except Exception:
+            log.exception("Could not queue the verification email for user %s", user.id)
     access, refresh, csrf = svc.issue_session(db, user, request.headers.get("user-agent"))
     return _session_response(db, user, response, access, refresh, csrf)
 
@@ -113,17 +122,25 @@ def change_password(body: ChangePasswordRequest, request: Request, user: User = 
     return MessageOut(message="Password changed. Other sessions were signed out.")
 
 
-@router.post("/forgot-password", response_model=MessageOut, dependencies=[Depends(limit_auth)])
-def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
+@router.post("/forgot-password", response_model=MessageOut, dependencies=[Depends(limit_auth), Depends(limit_email)])
+def forgot_password(body: ForgotPasswordRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Always answers the same way whether or not the account exists (no email enumeration)."""
     s = get_settings()
-    token = svc.create_reset_token(db, body.email)
+    created = svc.create_reset_token(db, body.email)
+    if s.email_configured:
+        generic = (f"If an account exists for that email, we have sent a password reset link. "
+                   f"It expires in {s.password_reset_token_minutes} minutes.")
+        if created:
+            user, token = created
+            background.add_task(email.send_password_reset_email, user.email, user.full_name, token)
+        return MessageOut(message=generic)
     generic = "If an account exists for that email, a reset link has been issued."
-    if token and s.app_env != "production":
-        link = f"{s.frontend_url}/reset-password?token={token}"
-        log.info("DEV password reset link for %s (email delivery is not configured)", body.email)
+    if created and s.app_env != "production":
+        link = email.build_link("/reset-password", created[1])
+        log.info("DEV password reset link issued (email delivery is not configured)")
         return MessageOut(message=generic + " Email delivery is not configured; use the development link below.",
                           dev_reset_link=link)
-    if token:
+    if created:
         log.warning("Password reset requested but no email provider is configured; nothing was sent.")
     return MessageOut(message=generic)
 
@@ -132,6 +149,31 @@ def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
 def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
     svc.reset_password(db, body.token, body.password)
     return MessageOut(message="Password updated. Please sign in.")
+
+
+@router.post("/verify-email", response_model=MessageOut, dependencies=[Depends(limit_auth)])
+def verify_email(body: VerifyEmailRequest, db: Session = Depends(get_db)):
+    """Public on purpose: the link is opened from a mail client, possibly in a browser that is not signed in.
+    It is a POST (fired by the SPA page) so mail scanners that merely GET the link cannot consume the token."""
+    _, already = svc.verify_email(db, body.token)
+    return MessageOut(message="Your email is already verified." if already else "Your email has been verified.",
+                      already_verified=already)
+
+
+@router.post("/resend-verification", response_model=MessageOut, dependencies=[Depends(limit_email)])
+def resend_verification(background: BackgroundTasks, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    s = get_settings()
+    if user.email_verified:
+        return MessageOut(message="Your email is already verified.", already_verified=True)
+    if s.email_configured:
+        token = svc.issue_verification_token(db, user, enforce_cooldown=True)
+        background.add_task(email.send_verification_email, user.email, user.full_name, token)
+        return MessageOut(message=f"Verification email sent to {user.email}. Check your inbox and spam folder.")
+    if s.app_env == "production":
+        raise ServiceUnavailable("Email delivery is not configured on this server.", code="email_not_configured")
+    token = svc.issue_verification_token(db, user, enforce_cooldown=True)
+    return MessageOut(message="Email delivery is not configured; use the development link below.",
+                      dev_verify_link=email.build_link("/verify-email", token))
 
 
 # ---------------- Google OAuth ----------------

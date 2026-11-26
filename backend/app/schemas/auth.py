@@ -84,6 +84,10 @@ class ResetPasswordRequest(BaseModel):
         return self
 
 
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(max_length=128)
     new_password: str
@@ -130,4 +134,6 @@ class AuthConfigOut(BaseModel):
 
 class MessageOut(BaseModel):
     message: str
-    dev_reset_link: str | None = None
+    dev_reset_link: str | None = None   # development only (EMAIL_PROVIDER=preview, never in production)
+    dev_verify_link: str | None = None  # development only (EMAIL_PROVIDER=preview, never in production)
+    already_verified: bool = False

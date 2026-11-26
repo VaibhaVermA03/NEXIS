@@ -44,3 +44,8 @@ def limit_auth(request: Request) -> None:
 
 def limit_api(request: Request) -> None:
     check(f"api:{client_ip(request)}", get_settings().rate_limit_api)
+
+
+def limit_email(request: Request) -> None:
+    """Stricter per-IP limit for endpoints that cause an email to be sent (forgot-password, resend-verification)."""
+    check(f"email:{client_ip(request)}:{request.url.path}", get_settings().rate_limit_email)

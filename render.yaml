@@ -27,10 +27,24 @@ services:
       - { key: COOKIE_SECURE, value: "true" }
       - { key: COOKIE_SAMESITE, value: lax }        # use "none" only for cross-site frontend/backend domains
       - { key: COOKIE_DOMAIN, sync: false }         # e.g. .example.com when app. and api. share a parent domain
+      - { key: LLM_PROVIDER, value: openai }        # openai | groq (groq = temporary free testing only)
+      - { key: GROQ_API_KEY, sync: false }          # only needed while LLM_PROVIDER=groq
+      - { key: GROQ_MODEL, value: openai/gpt-oss-120b }
       - { key: OPENAI_API_KEY, sync: false }
       - { key: OPENAI_MODEL, value: gpt-4o-mini }
       - { key: TAVILY_API_KEY, sync: false }        # optional: enables the web_search tool
       - { key: GOOGLE_CLIENT_ID, sync: false }
       - { key: GOOGLE_CLIENT_SECRET, sync: false }
       - { key: GOOGLE_REDIRECT_URI, sync: false }   # https://api.example.com/api/v1/auth/google/callback
+      # Email (verification + password reset). Render's FREE plan blocks SMTP ports, so use an HTTPS provider.
+      - { key: EMAIL_PROVIDER, value: brevo }       # preview | smtp | brevo | resend
+      - { key: EMAIL_FROM_EMAIL, sync: false }      # a sender verified at the provider
+      - { key: EMAIL_FROM_NAME, value: NEXIS }
+      - { key: BREVO_API_KEY, sync: false }         # EMAIL_PROVIDER=brevo
+      - { key: RESEND_API_KEY, sync: false }        # EMAIL_PROVIDER=resend
+      - { key: SMTP_HOST, sync: false }             # EMAIL_PROVIDER=smtp (paid Render plans / other hosts only)
+      - { key: SMTP_PORT, value: "587" }
+      - { key: SMTP_USER, sync: false }
+      - { key: SMTP_PASS, sync: false }
+      - { key: SMTP_SECURITY, value: starttls }     # starttls | ssl | none
       - { key: LOG_LEVEL, value: INFO }

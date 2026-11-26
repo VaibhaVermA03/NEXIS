@@ -28,7 +28,13 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     cookie_domain: str | None = None
 
-    # AI
+    # AI. LLM_PROVIDER picks who answers: "openai" (default, production) or "groq" (temporary testing; OpenAI-compatible API).
+    # With groq, the server always uses GROQ_MODEL and ignores each agent's own model name, so switching back to
+    # openai needs only LLM_PROVIDER=openai: no agent or database changes.
+    llm_provider: Literal["openai", "groq"] = "openai"
+    groq_api_key: str | None = None
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o-mini"
     openai_timeout_seconds: int = 60
@@ -52,12 +58,29 @@ class Settings(BaseSettings):
 
     tavily_api_key: str | None = None
 
-    # Email (only "preview" is implemented; real providers must be added explicitly)
-    email_provider: Literal["preview"] = "preview"
+    # Email delivery. "preview" sends nothing (development links only). Real providers:
+    #   smtp   - classic SMTP relay (Brevo SMTP, Gmail app password, ...). NOTE: Render's FREE plan blocks outbound
+    #            SMTP ports 25/465/587, so use "brevo" or "resend" there.
+    #   brevo  - Brevo transactional email over HTTPS (port 443; works on Render free)
+    #   resend - Resend over HTTPS (needs a verified domain to email arbitrary recipients)
+    email_provider: Literal["preview", "smtp", "brevo", "resend"] = "preview"
+    email_from_email: str | None = None
+    email_from_name: str = "NEXIS"
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str | None = None
+    smtp_pass: str | None = None
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    brevo_api_key: str | None = None
+    resend_api_key: str | None = None
+    email_verify_token_hours: int = Field(default=24, ge=1, le=168)
+    password_reset_token_minutes: int = Field(default=30, ge=5, le=240)
+    email_resend_cooldown_seconds: int = Field(default=60, ge=0, le=3600)
 
     # Rate limits: "count/seconds"
     rate_limit_auth: str = "10/60"
     rate_limit_api: str = "120/60"
+    rate_limit_email: str = "5/900"  # email-sending endpoints (forgot-password, resend-verification): per IP
 
     log_level: str = "INFO"
 
@@ -75,7 +98,25 @@ class Settings(BaseSettings):
 
     @property
     def openai_configured(self) -> bool:
-        return bool(self.openai_api_key)
+        """True when the ACTIVE LLM provider has its key (name kept: used by /health, /auth/config and the UI)."""
+        return bool(self.groq_api_key if self.llm_provider == "groq" else self.openai_api_key)
+
+    @property
+    def llm_key_env(self) -> str:
+        return "GROQ_API_KEY" if self.llm_provider == "groq" else "OPENAI_API_KEY"
+
+    @property
+    def email_configured(self) -> bool:
+        """True only when the selected provider has everything it needs to really deliver mail."""
+        if not self.email_from_email:
+            return False
+        if self.email_provider == "smtp":
+            return bool(self.smtp_host)
+        if self.email_provider == "brevo":
+            return bool(self.brevo_api_key)
+        if self.email_provider == "resend":
+            return bool(self.resend_api_key)
+        return False
 
     @property
     def outbound_allowlist(self) -> list[str]:
@@ -90,6 +131,19 @@ class Settings(BaseSettings):
             logging.getLogger("nexis.config").warning(
                 "APP_SECRET_KEY is empty; using a temporary random secret (sessions will not survive a restart). "
                 "Set APP_SECRET_KEY in .env.")
+        # Blank values in .env (e.g. "SMTP_USER=") mean "not set".
+        for name in ("email_from_email", "smtp_host", "smtp_user", "smtp_pass", "brevo_api_key", "resend_api_key",
+                     "openai_api_key", "groq_api_key"):
+            value = getattr(self, name)
+            if isinstance(value, str):
+                setattr(self, name, value.strip() or None)
+        self.email_from_name = " ".join(self.email_from_name.split()) or "NEXIS"
+        if self.email_from_email and (" " in self.email_from_email or self.email_from_email.count("@") != 1):
+            raise ValueError("EMAIL_FROM_EMAIL must be a plain email address such as noreply@example.com")
+        if self.email_provider != "preview" and not self.email_configured:
+            logging.getLogger("nexis.config").warning(
+                "EMAIL_PROVIDER=%s but its settings are incomplete; email delivery is DISABLED until they are set.",
+                self.email_provider)
         if self.tool_secret_encryption_key:
             try:
                 Fernet(self.tool_secret_encryption_key.encode())

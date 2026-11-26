@@ -84,7 +84,7 @@ def event_dict(ev: ExecutionEvent) -> dict:
 def create_execution(db: Session, owner_id: str, body, source: str, api_key_id: str | None) -> Execution:
     s = get_settings()
     if not s.openai_configured:
-        raise AppError("AI execution is disabled: OPENAI_API_KEY is not configured on the server. "
+        raise AppError(f"AI execution is disabled: {s.llm_key_env} is not configured on the server. "
                        "Set it in the backend environment and restart.",
                        status_code=409, code="openai_not_configured")
     active = db.scalar(select(func.count()).select_from(Execution).where(

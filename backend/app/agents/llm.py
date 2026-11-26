@@ -1,4 +1,5 @@
-"""Model client: talks to the OpenAI API (the model name and key come from agent settings / environment)."""
+"""Model client for the OpenAI chat-completions API. Groq exposes the same API, so LLM_PROVIDER=groq just changes the
+base URL, key and model (see core/config.py); the rest of the agent runtime is unchanged."""
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -31,15 +32,19 @@ class LLMClient(Protocol):
 
 
 class OpenAIClient:
-    name = "openai"
-
     def __init__(self):
         from openai import OpenAI
         s = get_settings()
-        self._client = OpenAI(api_key=s.openai_api_key, timeout=s.openai_timeout_seconds,
-                              max_retries=s.openai_max_retries)
+        groq = s.llm_provider == "groq"
+        self.name = s.llm_provider
+        self._label = "Groq" if groq else "OpenAI"
+        self._model_override = s.groq_model if groq else None  # agents store OpenAI names; Groq needs its own id
+        extra = {"base_url": s.groq_base_url} if groq else {}
+        self._client = OpenAI(api_key=s.groq_api_key if groq else s.openai_api_key, timeout=s.openai_timeout_seconds,
+                              max_retries=s.openai_max_retries, **extra)
 
     def chat(self, messages, tools, model, temperature) -> AssistantTurn:
+        model = self._model_override or model
         kwargs: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature}
         if tools:
             kwargs["tools"] = [{"type": "function", "function": t} for t in tools]
@@ -48,9 +53,9 @@ class OpenAIClient:
         except Exception as exc:  # map provider errors to user-safe messages; never leak internals
             kind = type(exc).__name__
             if kind == "AuthenticationError":
-                raise LLMError("openai_auth", "OpenAI rejected the configured API key.") from exc
+                raise LLMError("openai_auth", f"{self._label} rejected the configured API key.") from exc
             if kind == "RateLimitError":
-                raise LLMError("openai_rate_limited", "OpenAI rate limit or quota reached. Try again later.") from exc
+                raise LLMError("openai_rate_limited", f"{self._label} rate limit or quota reached. Try again later.") from exc
             if kind in ("APITimeoutError", "Timeout"):
                 raise LLMError("openai_timeout", "The model provider timed out.") from exc
             if kind == "APIConnectionError":
@@ -65,6 +70,7 @@ class OpenAIClient:
 
 
 def make_llm() -> LLMClient:
-    if not get_settings().openai_configured:
-        raise LLMError("openai_not_configured", "OPENAI_API_KEY is not configured on the server.")
+    s = get_settings()
+    if not s.openai_configured:
+        raise LLMError("openai_not_configured", f"{s.llm_key_env} is not configured on the server.")
     return OpenAIClient()

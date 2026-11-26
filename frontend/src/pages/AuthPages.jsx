@@ -10,9 +10,10 @@ import { forgotSchema, loginSchema, resetSchema, signupSchema } from '../lib/sch
 import { authApi } from '../services/endpoints'
 import { Logo } from '../components/ui/Logo'
 import { cn } from '../lib/utils'
-import { Button, ButtonLink } from '../components/ui/Button'
+import { Button, ButtonLink, Spinner } from '../components/ui/Button'
 import { Input, PasswordInput } from '../components/ui/Form'
 import { Alert } from '../components/ui/Feedback'
+import { useToast } from '../components/ui/Toast'
 
 export const OAUTH_ERRORS = {
   google_not_configured: 'Google sign-in is not configured on this server. Use email and password, or ask the administrator to set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.',
@@ -176,10 +177,17 @@ export function LoginPage() {
 }
 
 export function SignupPage() {
-  const { signup } = useAuth(); const navigate = useNavigate()
+  const { signup } = useAuth(); const navigate = useNavigate(); const toast = useToast()
+  const cfg = useQuery({ queryKey: ['auth-config'], queryFn: authApi.config, staleTime: 60_000 })
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm({ resolver: zodResolver(signupSchema), defaultValues: { full_name: '', email: '', password: '', password_confirm: '' } })
   const [formError, handle] = useServerErrors(setError)
-  const onSubmit = async (v) => { try { await signup(v); navigate('/app/dashboard', { replace: true }) } catch (e) { handle(e) } }
+  const onSubmit = async (v) => {
+    try {
+      await signup(v)
+      if (cfg.data?.email_delivery_enabled) toast.info(`We sent a verification link to ${v.email}. Open it to confirm your address.`, 'Verify your email')
+      navigate('/app/dashboard', { replace: true })
+    } catch (e) { handle(e) }
+  }
   return (
     <AuthLayout title="Create your account" subtitle="Start building agents in minutes."
       footer={<>Already have an account? <Link to="/login" className="link">Sign in</Link></>}>
@@ -201,15 +209,20 @@ export function ForgotPasswordPage() {
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm({ resolver: zodResolver(forgotSchema), defaultValues: { email: '' } })
   const [formError, handle] = useServerErrors(setError)
   const [result, setResult] = useState(null)
+  const cfg = useQuery({ queryKey: ['auth-config'], queryFn: authApi.config, staleTime: 60_000 })
+  const emailOn = !!cfg.data?.email_delivery_enabled
   const onSubmit = async (v) => { try { setResult(await authApi.forgot(v.email)) } catch (e) { handle(e) } }
   return (
-    <AuthLayout title="Reset your password" subtitle="Enter your email and we'll issue a reset link."
+    <AuthLayout title="Reset your password" subtitle={emailOn ? "Enter your email and we'll send you a reset link." : "Enter your email and we'll issue a reset link."}
       footer={<Link to="/login" className="link">Back to sign in</Link>}>
       {result ? (
         <div className="space-y-3">
-          <Alert tone="success" title="Request received">{result.message}</Alert>
+          <Alert tone="success" title={emailOn && !result.dev_reset_link ? 'Check your inbox' : 'Request received'}>{result.message}</Alert>
           {result.dev_reset_link ? (
             <Alert tone="warning" title="Development mode">No email provider is configured, so no email was sent. Use this one-time link: <a className="link break-all" href={result.dev_reset_link}>Reset password</a></Alert>
+          ) : emailOn ? (
+            <p className="text-xs text-muted">The email can take a minute to arrive, so check your spam folder too. Wrong address?{' '}
+              <button type="button" className="link" onClick={() => setResult(null)}>Use a different email</button></p>
           ) : (
             <p className="text-xs text-muted">If email delivery is not configured on this server, no message is sent. Contact the administrator.</p>
           )}
@@ -229,7 +242,8 @@ export function ResetPasswordPage() {
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm({ resolver: zodResolver(resetSchema), defaultValues: { password: '', password_confirm: '' } })
   const [formError, handle] = useServerErrors(setError)
   const [done, setDone] = useState(false)
-  const onSubmit = async (v) => { try { await authApi.reset({ token, ...v }); setDone(true) } catch (e) { handle(e) } }
+  const [linkDead, setLinkDead] = useState(false)
+  const onSubmit = async (v) => { try { await authApi.reset({ token, ...v }); setDone(true) } catch (e) { setLinkDead(e.code === 'invalid_reset_token'); handle(e) } }
   if (!token) return <AuthLayout title="Invalid link" footer={<Link to="/forgot-password" className="link">Request a new link</Link>}><Alert tone="danger">This reset link is missing its token.</Alert></AuthLayout>
   return (
     <AuthLayout title="Choose a new password" footer={<Link to="/login" className="link">Back to sign in</Link>}>
@@ -237,11 +251,46 @@ export function ResetPasswordPage() {
         <div className="space-y-3"><Alert tone="success" title="Password updated"><CheckCircle2 className="mr-1 inline h-4 w-4" />All other sessions were signed out.</Alert><ButtonLink to="/login" className="w-full">Sign in</ButtonLink></div>
       ) : (
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-3" aria-label="Reset password">
-          {formError && <Alert tone="danger">{formError}</Alert>}
+          {formError && <Alert tone="danger">{formError}{linkDead && <> <Link to="/forgot-password" className="link">Request a new link</Link></>}</Alert>}
           <PasswordInput label="New password" autoComplete="new-password" error={errors.password?.message} {...register('password')} />
           <PasswordInput label="Confirm new password" autoComplete="new-password" error={errors.password_confirm?.message} {...register('password_confirm')} />
           <Button type="submit" className="w-full" loading={isSubmitting}>Update password</Button>
         </form>)}
+    </AuthLayout>
+  )
+}
+
+export function VerifyEmailPage() {
+  const [sp] = useSearchParams(); const token = sp.get('token') || ''
+  const { status, completeExternalLogin } = useAuth()
+  const [state, setState] = useState(token ? { phase: 'verifying' } : { phase: 'missing' })
+  const started = useRef(false); const refreshed = useRef(false)
+  useEffect(() => {
+    if (!token || started.current) return     // one request per link, even under React StrictMode
+    started.current = true
+    authApi.verifyEmail(token)
+      .then((d) => setState({ phase: d.already_verified ? 'already' : 'done' }))
+      .catch((e) => setState({ phase: e.code === 'network_error' ? 'network' : 'error', message: e.message }))
+  }, [token])
+  useEffect(() => {   // a signed-in user sees the new "verified" state without reloading
+    if ((state.phase === 'done' || state.phase === 'already') && status === 'authenticated' && !refreshed.current) {
+      refreshed.current = true
+      completeExternalLogin().catch(() => {})
+    }
+  }, [state.phase, status]) // eslint-disable-line react-hooks/exhaustive-deps
+  const signedIn = status === 'authenticated'
+  const home = signedIn ? <ButtonLink to="/app/dashboard" className="w-full">Go to dashboard</ButtonLink> : <ButtonLink to="/login" className="w-full">Sign in</ButtonLink>
+  const retry = signedIn
+    ? <ButtonLink to="/app/settings/security" variant="secondary" className="w-full">Request a new link</ButtonLink>
+    : <ButtonLink to={`/login?next=${encodeURIComponent('/app/settings/security')}`} variant="secondary" className="w-full">Sign in to request a new link</ButtonLink>
+  return (
+    <AuthLayout title="Email verification" footer={signedIn ? <Link to="/app/dashboard" className="link">Back to dashboard</Link> : <Link to="/login" className="link">Back to sign in</Link>}>
+      {state.phase === 'verifying' && <div role="status" className="flex items-center gap-3 text-sm text-muted"><Spinner className="h-5 w-5" />Verifying your email address…</div>}
+      {state.phase === 'done' && <div className="space-y-3"><Alert tone="success" title="Email verified">Thanks! Your email address is confirmed.</Alert>{home}</div>}
+      {state.phase === 'already' && <div className="space-y-3"><Alert tone="info" title="Already verified">This email address was already confirmed. Nothing else to do.</Alert>{home}</div>}
+      {state.phase === 'missing' && <div className="space-y-3"><Alert tone="danger">This verification link is missing its token. Open the link from your email again, or request a new one.</Alert>{retry}</div>}
+      {state.phase === 'error' && <div className="space-y-3"><Alert tone="danger" title="Could not verify">{state.message}</Alert>{retry}</div>}
+      {state.phase === 'network' && <div className="space-y-3"><Alert tone="danger" title="Could not reach the server">{state.message}</Alert><Button className="w-full" onClick={() => window.location.reload()}>Try again</Button></div>}
     </AuthLayout>
   )
 }

@@ -20,7 +20,14 @@ describe('palette', () => {
     const dark = css.slice(css.indexOf('.dark {'), css.indexOf('html { color-scheme'))
     const rgb = (hex) => hex.match(/\w\w/g).map((h) => parseInt(h, 16)).join(' ')
     for (const hex of ['fcfdfd', 'edeff3', 'c6d1d7', '9fa0b5', '2f7eda', '555663']) expect(light).toContain(rgb(hex))
-    for (const hex of ['e0e0e1', 'a6a5a2', 'd26e41', '655b55', '322628', '0a181e']) expect(dark).toContain(rgb(hex))
+    for (const hex of ['f0f2f0', '54c750', '060c06', '5b5b5b', '3e3f3e', '1e1e1e']) expect(dark).toContain(rgb(hex))
+  })
+  it('leaves the light theme tokens untouched and keeps dark-only overrides under .dark', () => {
+    const light = css.slice(css.indexOf(':root {'), css.indexOf('.dark {'))
+    expect(light).toContain('--accent: 47 126 218;')
+    expect(light).toContain('--field: 252 253 253;')
+    expect(css.match(/^\.(auth-hero|text-gradient|auth-orb)\b/gm)).not.toBeNull()   // light rules still exist unscoped
+    for (const m of css.matchAll(/^\.dark \.(auth-hero|text-gradient|auth-orb|auth-grid|auth-mobile-glow)/gm)) expect(m[0]).toMatch(/^\.dark /)
   })
   it('declares the custom brand font and inverts the logo in dark mode', () => {
     expect(css).toMatch(/@font-face\s*{[^}]*font-family:\s*'Garne'[^}]*\/fonts\/GarneFont\.otf/s)

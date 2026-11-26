@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Eye, EyeOff } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
-const control = 'w-full rounded-lg border border-border bg-surface px-3 text-base sm:text-sm text-text placeholder:text-faint transition-colors hover:border-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:opacity-60 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:ring-danger/20'
+const control = 'w-full rounded-lg border border-field-border bg-field px-3 text-base sm:text-sm text-text placeholder:text-faint transition-colors hover:border-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:opacity-60 disabled:cursor-not-allowed aria-[invalid=true]:border-danger aria-[invalid=true]:ring-danger/20'
 
 export function Field({ label, error, hint, htmlFor, required, children, className }) {
   return (

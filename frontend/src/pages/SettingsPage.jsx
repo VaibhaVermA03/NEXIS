@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { z } from 'zod'
+import { Mail, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../app/AuthContext'
 import { usersApi, authApi } from '../services/endpoints'
 import { changePasswordSchema } from '../lib/schemas'
@@ -35,11 +36,68 @@ function ProfileTab() {
     </form>)
 }
 
+const RESEND_COOLDOWN_SECONDS = 60  // mirrors EMAIL_RESEND_COOLDOWN_SECONDS on the server (the server is the authority)
+
+/** Real verification status + resend. Only mentions missing email delivery when the server says so. */
+function EmailVerificationCard() {
+  const { user, setUser } = useAuth(); const toast = useToast()
+  const cfg = useQuery({ queryKey: ['auth-config'], queryFn: authApi.config })
+  const [devLink, setDevLink] = useState(null)
+  const [cooldown, setCooldown] = useState(0)
+  useEffect(() => {
+    if (cooldown <= 0) return undefined
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000)
+    return () => clearTimeout(t)
+  }, [cooldown])
+  const resend = useMutation({
+    mutationFn: authApi.resendVerification,
+    onSuccess: (d) => {
+      if (d.already_verified) { setUser({ ...user, email_verified: true }); toast.info(d.message); return }
+      setDevLink(d.dev_verify_link || null); setCooldown(RESEND_COOLDOWN_SECONDS)
+      if (d.dev_verify_link) toast.info(d.message); else toast.success(d.message)
+    },
+    onError: (e) => { if (e.code === 'resend_cooldown') setCooldown(e.details?.retry_after_seconds || RESEND_COOLDOWN_SECONDS); toast.error(e.message) },
+  })
+  const delivery = cfg.data?.email_delivery_enabled
+  const isProd = cfg.data?.environment === 'production'
+  const unavailable = cfg.data && !delivery && isProd          // nothing can be sent at all
+  return (
+    <section className="card p-5" aria-label="Email verification">
+      <div className="flex items-start gap-3">
+        <span className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${user.email_verified ? 'bg-success/10 text-success' : 'bg-accent/10 text-accent'}`}>
+          {user.email_verified ? <ShieldCheck className="h-5 w-5" aria-hidden="true" /> : <Mail className="h-5 w-5" aria-hidden="true" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold">Email verification</h3>
+            <Badge tone={user.email_verified ? 'success' : 'warning'}>{user.email_verified ? 'Verified' : 'Not verified'}</Badge>
+          </div>
+          {user.email_verified ? (
+            <p className="mt-1 text-sm text-muted">{user.email} is confirmed. Password-reset emails go to this address.</p>
+          ) : (
+            <>
+              <p className="mt-1 text-sm text-muted">Confirm <span className="break-all font-medium text-text">{user.email}</span> so you can recover your account if you forget your password. We will send a one-time link.</p>
+              {cfg.data && !delivery && (
+                <p className="mt-2 text-xs text-muted">{isProd ? 'Email delivery is not configured on this server, so verification emails cannot be sent yet.' : 'Email delivery is not configured here. A development link will be shown instead of sending an email.'}</p>
+              )}
+              <div className="mt-3">
+                <Button size="sm" onClick={() => resend.mutate()} loading={resend.isPending} disabled={cooldown > 0 || unavailable || !cfg.data}>
+                  {cooldown > 0 ? `Resend in ${cooldown}s` : 'Send verification email'}
+                </Button>
+              </div>
+              {devLink && <Alert tone="warning" title="Development mode" className="mt-3">No email was sent. Open this one-time link to verify: <a className="link break-all" href={devLink}>Verify email</a></Alert>}
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 function SecurityTab() {
   const { user } = useAuth(); const toast = useToast(); const qc = useQueryClient(); const navigate = useNavigate()
   const { register, handleSubmit, reset, setError, formState: { errors, isSubmitting } } = useForm({ resolver: zodResolver(changePasswordSchema), defaultValues: { current_password: '', new_password: '', new_password_confirm: '' } })
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: usersApi.sessions })
-  const cfg = useQuery({ queryKey: ['auth-config'], queryFn: authApi.config })
   const [confirm, setConfirm] = useState(false)
   const { logout } = useAuth()
   const revokeAll = useMutation({ mutationFn: usersApi.revokeSessions, onSuccess: async () => { toast.success('Signed out everywhere'); await logout().catch(() => {}); navigate('/login') }, onError: (e) => toast.error(e.message) })
@@ -61,7 +119,7 @@ function SecurityTab() {
         {sessions.isLoading ? <TableSkeleton rows={2} /> : (
           <ul className="mt-3 divide-y divide-border text-sm">{(sessions.data || []).map((s) => <li key={s.id} className="py-2.5"><p className="truncate">{s.user_agent || 'Unknown device'}</p><p className="text-xs text-muted">Signed in {formatDate(s.created_at)}</p></li>)}
             {!(sessions.data || []).length && <li className="py-3 text-muted">No active sessions.</li>}</ul>)}</section>
-      <Alert tone="info" title="Email verification">{cfg.data && !cfg.data.email_delivery_enabled ? 'Email delivery is not configured on this server, so email verification and password-reset emails are unavailable.' : 'Email verification is not enabled.'}</Alert>
+      <EmailVerificationCard />
       <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={() => revokeAll.mutate()} loading={revokeAll.isPending} danger confirmLabel="Sign out everywhere" title="Sign out of all sessions?" message="You will be signed out on this device too and will need to sign in again." />
     </div>)
 }
