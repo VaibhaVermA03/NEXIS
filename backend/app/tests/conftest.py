@@ -21,17 +21,34 @@ from app.middleware.ratelimit import reset_limits  # noqa: E402
 PASSWORD = "Str0ngPassw0rd!"
 
 
+
 @pytest.fixture(autouse=True)
 def _fresh_db(monkeypatch):
+    from app.services.execution_service import shutdown_executor
+
+    # Ensure no previous background execution is still running.
+    shutdown_executor()
+
     s = get_settings()
-    monkeypatch.setattr(s, "tool_secret_encryption_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(
+        s,
+        "tool_secret_encryption_key",
+        Fernet.generate_key().decode(),
+    )
+
     engine = get_engine()
+
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+
     reset_limits()
-    yield
-    from app.services.execution_service import shutdown_executor
-    shutdown_executor()
+
+    try:
+        yield
+    finally:
+        # Wait for background executions before the next test resets the DB.
+        shutdown_executor()
+
 
 
 @pytest.fixture

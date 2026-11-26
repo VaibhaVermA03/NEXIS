@@ -54,7 +54,7 @@ def shutdown_executor() -> None:
     global _executor
     with _executor_lock:
         if _executor:
-            _executor.shutdown(wait=False, cancel_futures=True)
+            _executor.shutdown(wait=True, cancel_futures=True)
         _executor = None
 
 

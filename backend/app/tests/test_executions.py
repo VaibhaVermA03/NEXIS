@@ -398,7 +398,9 @@ def test_sse_live_follow_until_terminal(auth_client, agent, monkeypatch, http):
     use_llm(monkeypatch, FakeLLM(ticket_script))
     eid = run(auth_client, agent["id"], "Open a ticket")
     wait(auth_client, eid, {"awaiting_approval"})
-    threading.Timer(0.8, lambda: auth_client.post(f"/api/v1/executions/{eid}/approval", json={"approve": True})).start()
+    timer = threading.Timer(0.8, lambda: auth_client.post(f"/api/v1/executions/{eid}/approval", json={"approve": True}))
+    timer.start()
+    timer.join()
     with auth_client.stream("GET", f"/api/v1/executions/{eid}/stream") as r:
         body = "".join(r.iter_text())
     t = [json.loads(m["data"])["type"] for m in parse_sse(body) if "id" in m]
