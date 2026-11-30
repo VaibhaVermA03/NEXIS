@@ -2,10 +2,36 @@ import os
 import tempfile
 
 _DB = os.path.join(tempfile.mkdtemp(prefix="nexis-test-"), "test.db")
-os.environ.update({"APP_ENV": "test", "DATABASE_URL": os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_DB}", "OPENAI_API_KEY": "",
-                   "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", 
-                   "APP_SECRET_KEY": "test-secret-key-for-pytest-only-0123456789",
-                   "RATE_LIMIT_AUTH": "1000/60", "RATE_LIMIT_API": "100000/60"})
+
+os.environ.update({
+    "APP_ENV": "test",
+    "DATABASE_URL": os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_DB}",
+
+    # Isolate AI providers during tests
+    "LLM_PROVIDER": "openai",
+    "OPENAI_API_KEY": "",
+    "GROQ_API_KEY": "",
+    "TAVILY_API_KEY": "",
+
+    # Always use preview email mode during tests
+    "EMAIL_PROVIDER": "preview",
+    "EMAIL_FROM_EMAIL": "",
+    "BREVO_API_KEY": "",
+    "RESEND_API_KEY": "",
+    "SMTP_HOST": "",
+    "SMTP_USER": "",
+    "SMTP_PASS": "",
+
+    # Disable external OAuth during tests
+    "GOOGLE_CLIENT_ID": "",
+    "GOOGLE_CLIENT_SECRET": "",
+
+    "APP_SECRET_KEY": "test-secret-key-for-pytest-only-0123456789",
+
+    # Test-specific rate limits
+    "RATE_LIMIT_AUTH": "1000/60",
+    "RATE_LIMIT_API": "100000/60",
+})
 
 import pytest  # noqa: E402
 from cryptography.fernet import Fernet  # noqa: E402
